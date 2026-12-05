@@ -1,5 +1,8 @@
 """The Gaia project: velocities in orbitize!'s units, the catalog row, and gaia_03's own best fit."""
 
+import hashlib
+import io
+import tarfile
 from pathlib import Path
 
 import numpy as np
@@ -61,25 +64,78 @@ def test_plot_proper_motions_draws_both_directions_against_the_average():
     assert heights == pytest.approx([-1.0, 0.0, 1.5])
 
 
-@pytest.fixture
-def hgca(monkeypatch, tmp_path):
-    """A two-star stand-in for the catalog of accelerations, where orbitize! keeps it."""
+def two_star_catalog() -> bytes:
+    """A two-star stand-in for the catalog of accelerations, with the catalog's own column names."""
     fits = pytest.importorskip("astropy.io.fits")
-    orbitize = pytest.importorskip("orbitize")
     columns = [
         fits.Column(name="hip_id", format="J", array=[1, 75458]),
-        fits.Column(name="chi2", format="D", array=[0.5, 300.0]),
+        fits.Column(name="chisq", format="D", array=[0.5, 300.0]),
     ]
-    fits.BinTableHDU.from_columns(columns).writeto(tmp_path / "HGCA_vEDR3.fits")
-    monkeypatch.setattr(orbitize, "DATADIR", str(tmp_path))
+    buffer = io.BytesIO()
+    fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU.from_columns(columns)]).writeto(buffer)
+    return buffer.getvalue()
 
 
-@pytest.mark.usefixtures("hgca")
-def test_hgca_row_finds_a_star_by_its_hipparcos_number():
+def tar_holding(name: str, body: bytes) -> bytes:
+    """A gzipped tar archive holding one file, as the journal sends the catalog."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        member = tarfile.TarInfo(name)
+        member.size = len(body)
+        archive.addfile(member, io.BytesIO(body))
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def stand_in_catalog(monkeypatch):
+    """The two-star catalog's bytes, with its checksum recorded as the catalog's."""
+    body = two_star_catalog()
+    monkeypatch.setattr(ht.orbits, "HGCA_SHA256", hashlib.sha256(body).hexdigest())
+    return body
+
+
+def test_hgca_row_finds_a_star_by_its_hipparcos_number(cache, stand_in_catalog):
+    cache.path.mkdir()
+    (cache.path / "HGCA_vEDR3.fits").write_bytes(stand_in_catalog)
     row = ht.orbits.hgca_row(75458)
-    assert row == {"hip_id": 75458, "chi2": 300.0}
+    assert row == {"hip_id": 75458, "chi2": 300.0}  # the notebooks read "chi2", VizieR's name for "chisq"
     assert type(row["chi2"]) is float
     assert ht.orbits.hgca_row(2) is None
+
+
+def test_catalog_comes_from_the_journal_first(cache, archive, stand_in_catalog, capsys):
+    archive["content.cld.iop.org"] = tar_holding("HGCA_vEDR3.fits", stand_in_catalog)
+    path = ht.orbits.hgca_path()
+    assert path.read_bytes() == stand_in_catalog
+    assert path.parent == cache.path
+    assert len(archive.urls) == 1
+    assert "author's page" not in capsys.readouterr().out
+    ht.orbits.hgca_path()
+    assert len(archive.urls) == 1  # the second time it is read from the cache
+
+
+def test_catalog_comes_from_the_authors_page_when_the_journal_fails(cache, archive, stand_in_catalog, capsys):
+    archive["physics.ucsb.edu"] = stand_in_catalog
+    assert ht.orbits.hgca_path().read_bytes() == stand_in_catalog
+    assert "so it came from the author's page. It is the same file." in capsys.readouterr().out
+
+
+def test_catalog_that_is_not_the_recorded_file_is_not_used(cache, archive, stand_in_catalog):
+    archive["content.cld.iop.org"] = tar_holding("HGCA_vEDR3.fits", b"not the catalog")
+    archive["physics.ucsb.edu"] = b"not the catalog either"
+    with pytest.raises(RuntimeError, match="the journal \\(not the expected file\\) or the author's page"):
+        ht.orbits.hgca_path()
+    assert not (cache.path / "HGCA_vEDR3.fits").exists()
+
+
+def test_catalog_download_failing_everywhere_says_what_to_do(cache):
+    with pytest.raises(RuntimeError, match="Check your connection and run the cell again"):
+        ht.orbits.hgca_path()
+
+
+def test_catalog_sources_are_the_journal_and_the_author():
+    assert [name for name, _ in ht.orbits.HGCA_SOURCES] == ["the journal", "the author's page"]
+    assert all(url.startswith("https://") for _, url in ht.orbits.HGCA_SOURCES)
 
 
 def test_published_orbit_of_b_names_its_source():

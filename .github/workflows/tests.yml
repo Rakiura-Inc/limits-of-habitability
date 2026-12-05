@@ -112,14 +112,15 @@ jobs:
       - name: Install Python dependencies
         run: uv sync --locked --all-extras
 
-      # The archive files, keyed on the checksums recorded for them, so the job does not need CDS or its
-      # mirror to be up. `make data` checks every file, from the cache or new, against those checksums.
+      # The archive files and the catalog of accelerations, keyed on the files that record their checksums,
+      # so the job does not need CDS, its mirror or the catalog's hosts to be up. `make data` checks every
+      # file, from the cache or new, against those checksums.
       - name: Restore the archive files
         id: archive-files
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: notebooks/data
-          key: archive-files-${{ hashFiles('habtrain/archive_files.csv') }}
+          key: archive-files-${{ hashFiles('habtrain/archive_files.csv', 'habtrain/orbits.py') }}
 
       - name: Download and check the archive files
         run: make data
