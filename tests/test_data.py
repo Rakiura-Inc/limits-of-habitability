@@ -2,6 +2,7 @@
 
 import gzip
 import hashlib
+import urllib.error
 import urllib.request
 
 import numpy as np
@@ -289,21 +290,133 @@ def test_fetch_offline_says_to_check_the_connection():
         ht.data.fetch("J/X/1/missing.dat")
 
 
-def test_fetch_uses_the_mirror_when_cds_does_not_answer_and_says_so(archive, cache, capsys, monkeypatch):
-    archive["vizier.nao.ac.jp/ftp/cats/J/X/1/m.dat"] = b"same"
+def test_fetch_uses_the_second_source_when_cds_does_not_answer_and_says_so(archive, cache, capsys, monkeypatch):
+    harvard = ht.data.Source(ht.data.HARVARD_NAME, ht.data.HARVARD + "m", ht.data._as_is)
+    monkeypatch.setitem(ht.data.SECOND_SOURCES, "J/X/1/m.dat", harvard)
+    archive[ht.data.HARVARD + "m"] = b"same"
     monkeypatch.setitem(ht.data.SHA256, "J/X/1/m.dat", hashlib.sha256(b"same").hexdigest())
     assert ht.data.fetch("J/X/1/m.dat") == b"same"
-    assert archive.urls == [ht.data.CDS + "J/X/1/m.dat", ht.data.MIRROR + "J/X/1/m.dat"]
-    assert "came from its mirror in Japan" in capsys.readouterr().out
+    assert archive.urls[-1] == ht.data.HARVARD + "m"
+    out = capsys.readouterr().out
+    assert "Could not get J/X/1/m.dat from the CDS archive, so it came from the VizieR mirror at Harvard" in out
     assert (cache.path / "J_X_1_m.dat").read_bytes() == b"same"
 
 
 @pytest.mark.usefixtures("cache")
-def test_fetch_refuses_a_mirror_copy_that_is_not_the_recorded_file(archive, monkeypatch):
-    archive["vizier.nao.ac.jp/ftp/cats/J/X/1/m.dat"] = b"changed"
+def test_fetch_refuses_a_second_copy_that_is_not_the_recorded_file(archive, monkeypatch):
+    journal = ht.data.Source("the journal (AJ)", ht.data.JOURNAL + "m")
+    monkeypatch.setitem(ht.data.SECOND_SOURCES, "J/X/1/m.dat", journal)
+    archive[ht.data.JOURNAL + "m"] = b"changed"
     monkeypatch.setitem(ht.data.SHA256, "J/X/1/m.dat", hashlib.sha256(b"same").hexdigest())
-    with pytest.raises(RuntimeError, match="is not the file"):
+    with pytest.raises(RuntimeError, match="the journal \\(AJ\\) \\(not the file this notebook was written against\\)"):
         ht.data.fetch("J/X/1/m.dat")
+
+
+def test_a_journal_copy_comes_before_cds_and_says_nothing(archive, cache, capsys, monkeypatch):
+    monkeypatch.setitem(ht.data.SECOND_SOURCES, "J/X/1/j.dat", ht.data._journal("AJ", "j_mrt.txt"))
+    archive["j_mrt.txt"] = b"Title: x\n----\n  Bytes Format\n----\nrow 1   \nrow 2\n"
+    monkeypatch.setitem(ht.data.SHA256, "J/X/1/j.dat", hashlib.sha256(b"row 1\nrow 2\n").hexdigest())
+    assert ht.data.fetch("J/X/1/j.dat") == b"row 1\nrow 2\n"
+    assert archive.urls == [ht.data.JOURNAL + "j_mrt.txt"]  # CDS was not asked
+    assert capsys.readouterr().out == ""
+
+
+def test_skip_cds_leaves_cds_out(monkeypatch):
+    assert [s.name for s in ht.data.sources(RVS)] == ["the CDS archive", "the VizieR mirror at Harvard"]
+    assert [s.name for s in ht.data.sources(CATALOG)] == ["the journal (AJ)", "the CDS archive"]
+    monkeypatch.setenv("HABTRAIN_SKIP_CDS", "1")
+    assert [s.name for s in ht.data.sources(RVS)] == ["the VizieR mirror at Harvard"]
+    assert [s.name for s in ht.data.sources(CATALOG)] == ["the journal (AJ)"]
+
+
+def test_a_server_that_does_not_answer_is_asked_once_more(monkeypatch):
+    answers = [TimeoutError("timed out"), FakeResponse(b"data")]
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout=None: _answer(answers))
+    assert ht.data._download(ht.data.Source("x", "https://example.org/a")) == b"data"
+
+
+def test_a_server_that_answers_no_is_not_asked_again(monkeypatch):
+    asked = []
+
+    def urlopen(url, timeout=None):
+        asked.append(url)
+        raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    with pytest.raises(urllib.error.HTTPError):
+        ht.data._download(ht.data.Source("x", "https://example.org/a"))
+    assert len(asked) == 1
+
+
+def test_a_server_that_stays_silent_is_skipped_for_the_rest_of_the_session(monkeypatch):
+    asked = []
+
+    def urlopen(url, timeout=None):
+        asked.append(url)
+        raise TimeoutError
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    for name in ("a", "b"):
+        with pytest.raises(OSError):
+            ht.data._download(ht.data.Source("x", f"https://example.org/{name}"))
+    assert asked == ["https://example.org/a", "https://example.org/a"]  # b was not asked
+
+
+def _answer(answers):
+    answer = answers.pop(0)
+    if isinstance(answer, Exception):
+        raise answer
+    return answer
+
+
+def test_a_server_error_is_asked_once_more(monkeypatch):
+    answers = [urllib.error.HTTPError("u", 503, "Unavailable", None, None), FakeResponse(b"data")]
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout=None: _answer(answers))
+    assert ht.data._download(ht.data.Source("x", "https://example.org/a")) == b"data"
+
+
+def test_a_butler_table_with_no_date_is_refused_so_the_next_source_is_tried():
+    with pytest.raises(ValueError, match="not a Julian date"):
+        ht.data._butler_table(b"---\nHD 142       not a date    -19.2   6.8  A\n")
+
+
+def test_journal_table_drops_the_header_and_trailing_spaces():
+    mrt = b"Title: T\n=====\nByte-by-byte\n-----\n 1- 3 A3\n-----\nNote (1): x\n-----\nabc   \nde \n"
+    assert ht.data._journal_table(mrt) == b"abc\nde\n"
+    with pytest.raises(ValueError, match="no header"):
+        ht.data._journal_table(b"abc\n")
+
+
+def test_butler_table_is_rebuilt_as_vizier_publishes_it():
+    header = b"Title: Catalog of Nearby Exoplanets\n---\n   1- 12 A12 Name\n---\n"
+    journal = header + b"HD 142       10830.958715  -19.2   6.8  A \n{pi} Men     10829.992998  -41.0   4.8  A \n"
+    assert ht.data._butler_table(journal) == (
+        b"HD 142      2450830.958715  -19.2   6.8  A\npi Men      2450829.992998  -41.0   4.8  A\n"
+    )
+
+
+def test_vizier_text_drops_the_record_number():
+    answer = (
+        b"#Title: x\n-------- ----- ---\nrecno    TKS   BJD\n-------- ----- ---\n"
+        b"       1 12572 2458869.8  \n       2 12572 2458870.8\n\n#END# =====\n"
+    )
+    assert ht.data._vizier_text(answer) == b"12572 2458869.8\n12572 2458870.8\n"
+
+
+def test_vizier_cells_rebuilds_table6_lines_that_read_the_same():
+    answer = b"#x\nrecno\tTOI\tm_TOI\tTKS\n \t \t \t \n--------\t----\t-\t---\n       1\t 260\tb\tHIP1532 \n"
+    assert ht.data._vizier_cells(answer) == b"TOI  260|b|HIP1532 \n"
+    with pytest.raises(ValueError, match="not a VizieR table"):
+        ht.data._vizier_cells(b"<html>Page unavailable</html>")
+
+
+def test_every_archive_file_has_a_second_source_on_https():
+    assert set(ht.data.SECOND_SOURCES) == set(ht.data.SHA256)
+    for path in ht.data.SHA256:
+        second = ht.data.SECOND_SOURCES[path]
+        assert second.url.startswith("https://")
+        assert second.sha256 is None or len(second.sha256) == 64
+        assert ht.data.SHA256[path] in ht.data.accepted_checksums(path)
 
 
 def test_every_file_the_notebooks_read_has_a_recorded_checksum():

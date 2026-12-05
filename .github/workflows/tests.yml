@@ -112,14 +112,20 @@ jobs:
       - name: Install Python dependencies
         run: uv sync --locked --all-extras
 
-      # The archive files, keyed on the checksums recorded for them, so the job does not need CDS or its
-      # mirror to be up. `make data` checks every file, from the cache or new, against those checksums.
+      # Every archive file from each source other than CDS, checked against its record, so a second source
+      # that has gone away fails here instead of failing members the next time CDS is down.
+      - name: Check every archive file's second source
+        run: uv run python scripts/fetch_archive_files.py --every-source
+
+      # The archive files, keyed on the checksums recorded for them and on habtrain/data.py, where their
+      # sources are, so the job does not need CDS to be up and a change of source downloads them afresh.
+      # `make data` checks every file, from the cache or new, against its record.
       - name: Restore the archive files
         id: archive-files
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: notebooks/data
-          key: archive-files-${{ hashFiles('habtrain/archive_files.csv') }}
+          key: archive-files-${{ hashFiles('habtrain/archive_files.csv', 'habtrain/data.py') }}
 
       # The catalog of accelerations, cached on its own and keyed on habtrain/orbits.py, where its checksum
       # is recorded. `make data` checks it too.
@@ -130,7 +136,10 @@ jobs:
           path: notebooks/data/HGCA_vEDR3.fits
           key: catalog-of-accelerations-${{ hashFiles('habtrain/orbits.py') }}
 
+      # With CDS left out, so the notebooks below run on the files members get while CDS is down.
       - name: Download and check the archive files
+        env:
+          HABTRAIN_SKIP_CDS: "1"
         run: make data
 
       # Saved now, not at the end of the job, so a notebook that fails later still leaves them cached.

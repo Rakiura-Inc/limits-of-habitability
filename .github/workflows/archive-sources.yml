@@ -1,0 +1,42 @@
+# Once a week, every archive file from each source other than CDS, checked against its record. The
+# notebooks' CI does the same on every push; this catches a second source that goes away between pushes.
+
+name: "Archive sources"
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1"  # Mondays, 06:17 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+env:
+  # renovate: datasource=pypi depName=uv
+  UV_VERSION: 0.13.7
+
+jobs:
+  check-sources:
+    name: every archive file from its second source
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv ${{ env.UV_VERSION }} & Python 3.12
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        with:
+          enable-cache: false
+          python-version: "3.12"
+          version: ${{ env.UV_VERSION }}
+
+      - name: Check every archive file's second source
+        run: uv run --locked python scripts/fetch_archive_files.py --every-source

@@ -41,8 +41,11 @@ Everything is public and downloaded by the notebooks when first needed:
   at the journal, or the same file from the author's page, checked against the checksum in `habtrain/orbits.py`
 - iota Draconis velocities: Butler et al. 2006, ApJ 646, 505 (VizieR J/ApJ/646/505) and Hill et al. 2021, AJ 162, 211 (VizieR J/AJ/162/211)
 
-The VizieR files come from CDS, or from its mirror in Japan when CDS does not answer. A file from the mirror is
-used only if it matches the checksum recorded in `habtrain/archive_files.csv`, and CI checks every file against it.
+Each VizieR file has two sources. Most come from the paper's machine-readable table at the journal first, then
+from CDS; the TESS-Keck Survey files come from CDS first, then from the VizieR mirror at Harvard. A copy is used
+only if it matches the checksum recorded in `habtrain/archive_files.csv` (table6 from Harvard, which VizieR
+reprints in its own number format, has its own checksum in `habtrain/data.py`). CI downloads every file from its
+second source and runs the notebooks on those copies, so a source that goes away shows up in CI first.
 
 ### Acknowledgements
 

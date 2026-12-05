@@ -61,6 +61,9 @@ def no_network(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", refuse)
     monkeypatch.setattr(urllib.request, "urlretrieve", refuse)
     monkeypatch.setattr(ht.data, "ARCHIVE_RETRY_WAITS", (0, 0))  # ask again at once, so tests stay fast
+    monkeypatch.setattr(ht.data, "DOWNLOAD_RETRY_WAIT_SECONDS", 0)
+    monkeypatch.setattr(ht.data, "_silent_hosts", set())  # no server is remembered as silent from another test
+    monkeypatch.delenv("HABTRAIN_SKIP_CDS", raising=False)
 
 
 @pytest.fixture
