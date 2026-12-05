@@ -112,15 +112,23 @@ jobs:
       - name: Install Python dependencies
         run: uv sync --locked --all-extras
 
-      # The archive files and the catalog of accelerations, keyed on the files that record their checksums,
-      # so the job does not need CDS, its mirror or the catalog's hosts to be up. `make data` checks every
-      # file, from the cache or new, against those checksums.
+      # The archive files, keyed on the checksums recorded for them, so the job does not need CDS or its
+      # mirror to be up. `make data` checks every file, from the cache or new, against those checksums.
       - name: Restore the archive files
         id: archive-files
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: notebooks/data
-          key: archive-files-${{ hashFiles('habtrain/archive_files.csv', 'habtrain/orbits.py') }}
+          key: archive-files-${{ hashFiles('habtrain/archive_files.csv') }}
+
+      # The catalog of accelerations, cached on its own and keyed on habtrain/orbits.py, where its checksum
+      # is recorded. `make data` checks it too.
+      - name: Restore the catalog of accelerations
+        id: catalog
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: notebooks/data/HGCA_vEDR3.fits
+          key: catalog-of-accelerations-${{ hashFiles('habtrain/orbits.py') }}
 
       - name: Download and check the archive files
         run: make data
@@ -132,6 +140,13 @@ jobs:
         with:
           path: notebooks/data
           key: ${{ steps.archive-files.outputs.cache-primary-key }}
+
+      - name: Save the catalog of accelerations
+        if: steps.catalog.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: notebooks/data/HGCA_vEDR3.fits
+          key: ${{ steps.catalog.outputs.cache-primary-key }}
 
       # TESS light curves (MAST) and astroquery's answers, so a run asks those archives again less often.
       - name: Cache other downloads
