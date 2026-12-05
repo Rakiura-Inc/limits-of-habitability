@@ -97,7 +97,7 @@ jobs:
     timeout-minutes: 10
     env:
       # The rakiura-py branch or tag the notebooks' setup cell installs.
-      RAKIURA_REF: main
+      RAKIURA_REF: feat/notebook-hand-in
 
     steps:
       - name: Checkout
