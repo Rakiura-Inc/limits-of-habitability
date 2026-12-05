@@ -238,7 +238,17 @@ def test_gaia_01s_hipparcos_file_needs_no_catalog_lookup(monkeypatch):
         msg = "gaia_01 should not need VizieR"
         raise AssertionError(msg)
 
-    monkeypatch.setattr(hipparcos, "Vizier", no_lookup)
+    # orbitize! 4 no longer imports Vizier here at all; raising=False keeps the check for older versions.
+    monkeypatch.setattr(hipparcos, "Vizier", no_lookup, raising=False)
     beta_pic = hipparcos.HipparcosLogProb(str(Path(DATADIR) / "H027321.d"), hip_num=27321, num_secondary_bodies=1)
     assert beta_pic.plx0 == pytest.approx(51.44)
     assert beta_pic.solution_type == 5  # a standard five-parameter solution
+
+
+def test_gaia_01s_catalog_row_ships_with_orbitize():
+    """gaia_01 reads beta Pic's catalog row from orbitize!'s own files: the extract in 4, the whole catalog before."""
+    pytest.importorskip("orbitize.gaia")
+    from orbitize import DATADIR
+
+    files = [Path(DATADIR) / "HGCA_vEDR3_betapic.fits", Path(DATADIR) / "HGCA_vEDR3.fits"]
+    assert any(f.exists() for f in files)
