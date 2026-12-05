@@ -7,7 +7,7 @@ in the notebooks with orbitize!'s own calls.
 orbitize! (Blunt et al. 2020, AJ 159, 89) is an optional install: pip install "habtrain[orbits]".
 Everything here imports it only when needed.
 
-    Catalog of accelerations   Brandt 2021, ApJS 254, 42 (HGCA_vEDR3.fits, kept in orbitize!'s data folder)
+    Catalog of accelerations   Brandt 2021, ApJS 254, 42 (HGCA_vEDR3.fits, from the journal or the author)
     iota Dra, APF velocities   Hill et al. 2021, AJ 162, 211          VizieR J/AJ/162/211
     iota Dra, Lick velocities  Butler et al. 2006, ApJ 646, 505       VizieR J/ApJ/646/505
 """
@@ -15,18 +15,31 @@ Everything here imports it only when needed.
 from __future__ import annotations
 
 import functools
+import hashlib
+import io
+import tarfile
 import types
-import urllib.request
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from . import data
 from .data import fetch, parse_number, parse_text, read_fixed_width
 
 MJUP_IN_MSUN = 9.547919e-4  # Jupiter's mass in solar masses (IAU 2015)
 MJD_OFFSET = 2400000.5  # modified Julian date = Julian date minus this
-HGCA_URL = "https://cdsarc.cds.unistra.fr/ftp/J/ApJS/254/42/HGCA_vEDR3.fits"
+
+# The Hipparcos-Gaia Catalog of Accelerations, EDR3 edition: Brandt 2021, ApJS 254, 42
+# (doi:10.3847/1538-4365/abf93c). Public; cite the paper when you use it. The same file, byte for
+# byte, comes from two places: the paper's FITS supplement at the journal, and the author's own page
+# (the address the arXiv listing gives). It is used only if it matches this checksum.
+HGCA_FILE = "HGCA_vEDR3.fits"
+HGCA_SHA256 = "23684d583baaa236775108b360c650e79770a695e16914b1201f290c1826065c"
+HGCA_SOURCES = (
+    ("the journal", "https://content.cld.iop.org/journals/0067-0049/254/2/42/1/apjsabf93c_table4.tar.gz"),
+    ("the author's page", "https://www.physics.ucsb.edu/~tbrandt/HGCA_vEDR3.fits"),
+)
 PUBLISHED_B_CSV = Path(__file__).parent / "published" / "iota_dra_b.csv"
 
 # iota Draconis (HIP 75458). Star mass from asteroseismology and parallax from Gaia EDR3, both as
@@ -83,21 +96,60 @@ def _plain_value(cell):
     return cell
 
 
+def _catalog_from(url: str) -> bytes:
+    """The catalog's bytes from one source. The journal sends it inside a tar archive."""
+    raw = data._read_url(url)  # a .tar.gz arrives already unzipped, as a plain tar
+    if not url.endswith(".tar.gz"):
+        return raw
+    with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
+        member = archive.extractfile(HGCA_FILE)
+        if member is None:
+            msg = f"{HGCA_FILE} is not a file in the archive"
+            raise tarfile.TarError(msg)
+        return member.read()
+
+
+def hgca_path() -> Path:
+    """Where the catalog of accelerations is kept, downloading it the first time (about 20 MB)."""
+    path = Path(data.CACHE) / HGCA_FILE
+    if path.exists():
+        return path
+    print("Downloading the catalog of accelerations (about 20 MB), once...")
+    problems = []
+    for name, url in HGCA_SOURCES:
+        try:
+            raw = _catalog_from(url)
+        except (*data.DOWNLOAD_ERRORS, tarfile.TarError, KeyError) as error:
+            problems.append(f"{name} ({error})")
+            continue
+        if hashlib.sha256(raw).hexdigest() != HGCA_SHA256:
+            problems.append(f"{name} (not the expected file)")
+            continue
+        if problems:
+            print(f"Could not get the catalog from {HGCA_SOURCES[0][0]}, so it came from {name}. It is the same file.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+        return path
+    msg = (
+        f"Could not download the catalog of accelerations from {' or '.join(problems)}. "
+        "Check your connection and run the cell again."
+    )
+    raise RuntimeError(msg)
+
+
 def hgca_row(hip: int) -> dict | None:
     """One star's entry in the catalog of accelerations (EDR3 edition), or None if it is not there."""
     from astropy.io import fits
-    from orbitize import DATADIR
 
-    path = Path(DATADIR) / "HGCA_vEDR3.fits"
-    if not path.exists():  # orbitize! fetches the catalog on first use; do the same here
-        print("Downloading the catalog of accelerations (about 22 MB), once...")
-        urllib.request.urlretrieve(HGCA_URL, path)
-    with fits.open(path, ignore_missing_simple=True) as catalog:
+    with fits.open(hgca_path()) as catalog:
         table = catalog[1].data
         rows = table[table["hip_id"] == hip]
         if len(rows) == 0:
             return None
-        return {name: _plain_value(rows[0][name]) for name in table.columns.names}
+        row = {name: _plain_value(rows[0][name]) for name in table.columns.names}
+    # The catalog calls its chi-square "chisq". The notebooks use "chi2", VizieR's name for it.
+    row["chi2"] = row.pop("chisq")
+    return row
 
 
 # The three measurements of a star's motion, in time order: (column suffix, label, colour).

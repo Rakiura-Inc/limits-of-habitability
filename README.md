@@ -37,7 +37,8 @@ Everything is public and downloaded by the notebooks when first needed:
 - TESS 2-minute light curves and data validation reports (SPOC) from the Mikulski Archive for Space Telescopes (MAST)
 - Star properties from the NASA Exoplanet Archive. `habtrain/planets.csv` holds a small copy, read on 2026-10-25
 - Gaia DR3 positions and RUWE, from the ESA Gaia archive; follow-up listings on ExoFOP
-- The Hipparcos-Gaia Catalog of Accelerations, EDR3 edition, Brandt 2021, ApJS 254, 42 (ships inside orbitize!)
+- The Hipparcos-Gaia Catalog of Accelerations, EDR3 edition, Brandt 2021, ApJS 254, 42: the paper's FITS supplement
+  at the journal, or the same file from the author's page, checked against the checksum in `habtrain/orbits.py`
 - iota Draconis velocities: Butler et al. 2006, ApJ 646, 505 (VizieR J/ApJ/646/505) and Hill et al. 2021, AJ 162, 211 (VizieR J/AJ/162/211)
 
 The VizieR files come from CDS, or from its mirror in Japan when CDS does not answer. A file from the mirror is
