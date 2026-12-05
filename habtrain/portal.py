@@ -9,12 +9,13 @@ the helper documents:
 
     rakiura.start(notebook=..., repo=...)   opens a run (notebook path, repository, commit, where)
     rakiura.done(part, figures, numbers)    ticks the checklist item the PI linked to that part
-    rakiura.stage_text(text, title, step)   adds a small file (your answers as JSON) to a step
+    rakiura.stage_text(text, title, step)   adds a small file (your answers) to a step
+    rakiura.hand_in(part)                   puts this notebook itself, outputs included, on the part's step
     rakiura.submit(note=...)                sends the step for review, only when the member asks
 
 Which step a part counts toward is set in Rakiura (Settings > Notebook links), keyed by the
-notebook path and the part name; the notebooks carry no Rakiura ids. Staging a file needs a step
-id, which is configurable (see `steps()` and `notebooks/rakiura_steps.json`).
+notebook path and the part name; the notebooks carry no Rakiura ids. A file is staged on the step
+of its part, or on a step id when one is configured (see `steps()` and `notebooks/rakiura_steps.json`).
 
 Without the helper, or when it is not signed in, offline mode keeps the same calls in
 `handin/rakiura_progress.json` with the helper's own validation, and nothing leaves the computer.
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import importlib.util
 import json
 import os
 import re
@@ -170,7 +172,7 @@ def _connect(notebook, repo, handin_dir, sign_in):
     if sign_in and helper is None and flag != "0":
         print(NOT_CONNECTED + " The Rakiura helper is not installed: run the setup cell above, then this cell again.")
     elif sign_in:
-        print(NOT_CONNECTED + " Run this cell again to try once more, or attach your files on the step page.")
+        print(NOT_CONNECTED + " Run this cell again to try once more.")
     else:
         print(NOT_CONNECTED + " Run the Connect cell below to tick steps on Rakiura.")
     return "offline"
@@ -248,15 +250,60 @@ def saved_words(part: str) -> str:
     return _SAVED.get(part.rsplit("-", 1)[-1], "Progress saved")
 
 
-def stage_file(text: str, title: str, mime: str = "text/plain") -> bool:
-    """Add a small text file (up to 50 KB) to this notebook's step, when a step id is configured."""
+def in_colab() -> bool:
+    """True when this notebook runs in Google Colab."""
+    try:
+        return importlib.util.find_spec("google.colab") is not None
+    except (ImportError, ValueError):  # a broken google package is not Colab
+        return False
+
+
+def stage_file(text: str, title: str, mime: str = "text/plain", part: str | None = None) -> bool:
+    """Add a small text file (up to 50 KB) to a step: the configured step id, else the step of ``part``."""
     step = steps(state.notebook or "").get("step")
     if state.mode == "live" and step:
         return bool(state.helper.stage_text(text, title, step=step, mime=mime))
+    if state.mode == "live" and part:
+        return _stage_for_part(text, title, mime, part)
     if state.mode == "live":
         return False  # no step to attach to: the member attaches the files on the step page
     _offline_log({"staged": title, "bytes": len(text.encode()), "step": step})
     return True
+
+
+def _stage_for_part(text: str, title: str, mime: str, part: str) -> bool:
+    """Stage a text file on the step ``part`` counts toward, as rakiura.done() stages its figures.
+
+    The helper's public stage_text() takes only a step id, so this goes through its staging call
+    with the run and the part, the target its own figures use. Quiet: the hand-in that follows says
+    where everything went. False if the helper has no such call.
+    """
+    try:
+        body = {"runId": state.helper._session.run_id, "checkpoint": part}
+        state.helper._session.quiet = True
+        return bool(state.helper._artifacts.stage({**body, "title": title, "fileText": text, "mimeType": mime}))
+    except Exception:  # noqa: BLE001 - an older or newer helper: the notebook itself still goes on the step
+        return False
+    finally:
+        _speak(state.helper)
+
+
+def hand_in(part: str) -> bool:
+    """Put this notebook, outputs included, on the step of ``part`` (rakiura.hand_in). Never raises.
+
+    The helper prints what happened in its own words. False when not live, when the helper is too
+    old to hand in a notebook, or when the hand-in did not go through.
+    """
+    if state.mode != "live":
+        return False
+    call = getattr(state.helper, "hand_in", None)
+    if not callable(call):
+        print("rakiura: this Rakiura helper is too old to hand in the notebook itself.")
+        return False
+    try:
+        return bool(call(part=part))
+    except Exception:  # noqa: BLE001 - never stop a notebook over the hand-in
+        return False
 
 
 def submit(note: str | None = None) -> bool:

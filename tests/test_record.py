@@ -70,7 +70,7 @@ def test_pkg_commit_names_a_commit_or_the_version():
     assert commit == f"v{ht.__version__}" or len(commit) == ht.record.SHORT_SHA
 
 
-def test_handin_writes_answers_figures_and_ticks_the_part(capsys):
+def test_handin_offline_writes_a_backup_and_logs_the_tick(capsys):
     ht.record.save("k", 9.5, "the wobble")
     ht.record.predict("guess", 4)
     ht.record.revealed("guess")
@@ -88,10 +88,11 @@ def test_handin_writes_answers_figures_and_ticks_the_part(capsys):
     assert sorted(p.name for p in out.iterdir()) == ["orbit.png", "results.json", "results.md"]
     printed = capsys.readouterr().out
     assert "1 question(s) still unanswered" in printed
-    assert "results.md (the table above), results.json, orbit.png" in printed
+    assert "It is not the hand-in." in printed
     log = json.loads(ht.portal._log_path().read_text())
     assert [entry.get("part") or entry.get("staged") for entry in log] == [
         "planet-weighed",
+        "planet-weighed results.md",
         "planet-weighed results.json",
     ]
 
@@ -107,13 +108,3 @@ def test_answer_gives_an_earlier_answer_or_says_what_to_run():
     assert ht.record.answer("my_planet", missing="Run Part 1 first.") == "TOI-1 b"
     with pytest.raises(RuntimeError, match="Run Part 2 first"):
         ht.record.answer("my_star", missing="Run Part 2 first.")
-
-
-def test_handin_mentions_plots_on_the_step_only_when_the_part_kept_some(capsys):
-    ht.record.save("verdict", "planet", "your call")
-    ht.record.handin("no-plots", ["verdict"])
-    assert "plots are already on the step" not in capsys.readouterr().out
-    figure = plt.figure()
-    ht.record.keep_figure("with-plots", "map", figure)
-    ht.record.handin("with-plots", ["verdict"])
-    assert "plots are already on the step" in capsys.readouterr().out
