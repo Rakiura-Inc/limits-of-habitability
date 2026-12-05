@@ -2,8 +2,8 @@
 
 Each answer is saved the moment its cell runs, with the time. A prediction saved before its
 reveal is marked as made first. A cell that draws a figure for the hand-in keeps it with
-`keep_figure`. `handin(part, ...)` writes your answers, the kept figures and the commit you ran
-into handin/<part>/, and ticks that part on Rakiura when you are connected.
+`keep_figure`. `handin(part, ...)` shows your answers as one table and puts this notebook, the
+table and the kept figures on the part's step on Rakiura, connecting first if needed.
 """
 
 from __future__ import annotations
@@ -201,33 +201,44 @@ def _record(part: str, names: list[str]) -> dict:
     }
 
 
-HANDIN_HOWTO = (
-    "To hand in: save this notebook to your fork of the lab's repository on GitHub (in Colab, File > Save a copy "
-    "in GitHub), then open this step in Rakiura, press Hand in and paste the link to the notebook."
+HANDED_IN = "Your notebook, answers and plots are on the step. Now open the step on Rakiura and press Hand in."
+HANDED_IN_NO_PLOTS = "Your notebook and answers are on the step. Now open the step on Rakiura and press Hand in."
+NOT_HANDED_IN = "Nothing was handed in yet. Run this cell again and connect to Rakiura, then press Hand in on the step."
+NOTEBOOK_NOT_SENT_COLAB = (
+    "Your notebook did not reach the step. Run this cell again. If it still does not, download the notebook "
+    "(File > Download > Download .ipynb), attach it on the step, and press Hand in."
 )
-HANDIN_CONNECTED_WITH_PLOTS = (
-    "If you connected this notebook to Rakiura, your plots are already on the step. "
-    "Hand in the link to your saved notebook as usual."
+NOTEBOOK_NOT_SENT = (
+    "Your notebook did not reach the step. Save the notebook and run this cell again. If it still does not, "
+    "attach the saved .ipynb file on the step and press Hand in."
 )
+
+
+def _write_backup(part: str, record: dict, md: str, kept: dict) -> Path:
+    """Write one part's answers and plots into handin/<part>/, a backup on this computer."""
+    out = Path(portal.state.handin_dir) / part
+    out.mkdir(parents=True, exist_ok=True)
+    for name, figure in kept.items():
+        figure.savefig(out / f"{name}.png", dpi=150, bbox_inches="tight")
+    (out / "results.json").write_text(json.dumps(record, indent=2, default=str))
+    (out / "results.md").write_text(md + "\n")
+    return out
 
 
 def handin(part: str, names: list[str], numbers: dict | None = None) -> None:
-    """Write the hand-in for one part and tick it on Rakiura when connected.
+    """Hand in one part: show the answers, then put the notebook, answers and plots on the step.
 
     names    the answers that belong to this part, in the order they should appear
     numbers  up to 20 named single values sent with the tick
 
-    Every figure kept for this part with keep_figure() is saved as PNG beside the answers.
+    Not connected yet, it connects first (the one-click sign-in of the Connect cell). Live, it ticks
+    the part with its kept figures, stages the answers table (results.md) and results.json, and hands
+    in the notebook itself with rakiura.hand_in. Outside Colab and offline, it writes a backup copy
+    into handin/<part>/. Returns nothing, so the cell shows only the table and what to do next.
     """
-    out = Path(portal.state.handin_dir) / part
-    out.mkdir(parents=True, exist_ok=True)
     kept = _figures.get(part, {})
-    for name, figure in kept.items():
-        figure.savefig(out / f"{name}.png", dpi=150, bbox_inches="tight")
     record = _record(part, names)
-    (out / "results.json").write_text(json.dumps(record, indent=2, default=str))
     md = table(names)
-    (out / "results.md").write_text(md + "\n")
     try:
         from IPython.display import Markdown, display
     except ImportError:
@@ -239,10 +250,22 @@ def handin(part: str, names: list[str], numbers: dict | None = None) -> None:
             f"{len(record['missing'])} question(s) still unanswered. "
             "You can hand in anyway, or answer them and run this cell again."
         )
+    if portal.state.mode != "live":
+        portal.connect(portal.state.notebook or "notebook.ipynb", sign_in=True)
     portal.done(part, figures=list(kept.values()), numbers=numbers)
-    portal.stage_file(json.dumps(record, indent=1, default=str), f"{part} results.json")
-    files = ", ".join(["results.md (the table above)", "results.json"] + [f"{name}.png" for name in kept])
-    # Say exactly what to hand in and where the files are, connected or not.
-    print(f"Saved in the folder {os.path.relpath(out)}/ : {files}.\n{HANDIN_HOWTO}")
-    if kept:  # a part with no plots has nothing already on the step
-        print(HANDIN_CONNECTED_WITH_PLOTS)
+    portal.stage_file(md, f"{part} results.md", part=part)
+    portal.stage_file(json.dumps(record, indent=1, default=str), f"{part} results.json", part=part)
+    colab = portal.in_colab()
+    if portal.state.mode == "live":
+        if portal.hand_in(part):
+            print(HANDED_IN if kept else HANDED_IN_NO_PLOTS)
+        else:
+            print(NOTEBOOK_NOT_SENT_COLAB if colab else NOTEBOOK_NOT_SENT)
+        return
+    if not colab:  # in Colab the folder would only look like something to hand in
+        out = _write_backup(part, record, md, kept)
+        print(
+            f"A backup of your answers{' and plots' if kept else ''} is in {os.path.relpath(out)}/ on this computer. "
+            "It is not the hand-in."
+        )
+    print(NOT_HANDED_IN)

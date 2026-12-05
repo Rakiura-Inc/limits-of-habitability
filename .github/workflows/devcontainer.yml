@@ -1,0 +1,44 @@
+# Builds the codespace (.devcontainer/devcontainer.json) as GitHub would, and checks the notebooks' packages import.
+
+name: "Dev container"
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .devcontainer/**
+      - .github/workflows/devcontainer.yml
+      - pyproject.toml
+      - uv.lock
+      - Makefile
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # renovate: datasource=npm depName=@devcontainers/cli
+  DEVCONTAINER_CLI_VERSION: 0.92.0
+
+jobs:
+  build:
+    name: build the dev container and import the packages
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and start the dev container
+        run: npx --yes "@devcontainers/cli@${DEVCONTAINER_CLI_VERSION}" up --workspace-folder .
+
+      - name: Import what the notebooks use, inside the container
+        run: >-
+          npx --yes "@devcontainers/cli@${DEVCONTAINER_CLI_VERSION}" exec --workspace-folder . .venv/bin/python -c "import
+          habtrain, orbitize, rakiura; print('habtrain', habtrain.__version__, 'rakiura', rakiura.__version__)"
